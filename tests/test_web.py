@@ -74,3 +74,18 @@ def test_draft_banner(client):
     assert "Brouillon" in page and "en attente de validation" in page
     client.db.set_week_status(date(2027, 1, 4), "validated")
     assert "en attente de validation" not in client.get("/").text
+
+
+@pytest.mark.parametrize("path", ["/?week=0001-01-01", "/?week=9999-12-31", "/api/week?start=9999-12-31"])
+def test_extreme_dates_fall_back_to_this_week(client, path):
+    assert client.get(path).status_code == 200
+
+
+def test_huge_recipe_id_is_not_found(client):
+    assert client.get("/recipe/99999999999999999999").status_code == 404
+
+
+def test_zero_covers_not_shown(client):
+    client.db.set_meal(date(2027, 1, 5), "lunch", None, "Resto", 0, "")
+    client.db.commit()
+    assert "0 pers." not in client.get("/").text

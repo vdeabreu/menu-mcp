@@ -105,10 +105,12 @@ def _dish(meal: dict) -> str:
 
 
 def _parse_day(value: str | None) -> date | None:
+    """A date from a query parameter; None if missing, invalid or out of a sensible range."""
     try:
-        return date.fromisoformat(value) if value else None
+        day = date.fromisoformat(value) if value else None
     except ValueError:
         return None
+    return day if day and 2000 <= day.year <= 2100 else None
 
 
 class Web:
@@ -147,10 +149,10 @@ class Web:
             dish = _e(_dish(upcoming))
             if upcoming["recipe_id"]:
                 dish = f'<a href="recipe/{upcoming["recipe_id"]}">{dish}</a>'
-            parts.append(
-                f'<div class="hero"><small>{s["next_meal"]} · {_e(when)} · {s[upcoming["slot"]].lower()} · '
-                f'{s["covers"].format(n=upcoming["covers"])}</small><div class="dish">{dish}</div></div>'
-            )
+            label = [s["next_meal"], _e(when), s[upcoming["slot"]].lower()]
+            if upcoming["covers"]:
+                label.append(s["covers"].format(n=upcoming["covers"]))
+            parts.append(f'<div class="hero"><small>{" · ".join(label)}</small><div class="dish">{dish}</div></div>')
         parts.append('<div class="days">')
         for entry in plan["days"]:
             day = date.fromisoformat(entry["date"])
@@ -169,9 +171,10 @@ class Web:
                 dish = _e(_dish(meal))
                 if meal["recipe_id"]:
                     dish = f'<a href="recipe/{meal["recipe_id"]}">{dish}</a>'
-                meta = s["covers"].format(n=meal["covers"])
-                if meal["notes"]:
-                    meta += f" · {_e(meal['notes'])}"
+                meta = " · ".join(
+                    ([s["covers"].format(n=meal["covers"])] if meal["covers"] else [])
+                    + ([_e(meal["notes"])] if meal["notes"] else [])
+                )
                 parts.append(
                     f'<div class="meal{" next" if is_next else ""}"><small>{s[slot]}</small>'
                     f'<div class="dish">{dish}</div><div class="meta">{meta}</div></div>'
@@ -184,7 +187,7 @@ class Web:
         s = _lang()
         try:
             recipe = self.db.find_recipe(int(request.path_params["id"]))
-        except (ValueError, KeyError):
+        except (ValueError, KeyError, OverflowError):
             return _page(s["not_found"], f'<p><a href="../">{s["back"]}</a></p><h1>{s["not_found"]}</h1>', 404)
         meta = [s["servings"].format(n=recipe["servings"])]
         if recipe["prep_minutes"]:

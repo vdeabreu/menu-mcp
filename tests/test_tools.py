@@ -144,8 +144,10 @@ def test_helpers():
     assert normalize("Œufs frais") == "oeuf frai"
     assert format_quantity(2.25, "") == "3"
     assert format_quantity(333.3, "g") == "330 g"
-    assert format_quantity(0.75, "kg") == "0.8 kg"
+    assert format_quantity(0.75, "kg") == "0.75 kg"
     assert format_quantity(2.0, "l") == "2 l"
+    assert format_quantity(0.04, "kg") == "0.04 kg"
+    assert format_quantity(0.333, "l") == "0.33 l"
 
 
 def test_next_meal(tmp_path):
@@ -174,3 +176,8 @@ def test_validation_returns_shopping_and_shopped_is_final(call):
     with pytest.raises(ToolError, match="already shopped"):
         call("set_week_status", week=MONDAY, status="validated")
     assert call("set_week_status", week=MONDAY, status="draft")["status"] == "draft"
+
+
+def test_huge_recipe_id_is_a_clean_error(call):
+    with pytest.raises(ToolError, match="No recipe"):
+        call("get_recipe", recipe=2**70)

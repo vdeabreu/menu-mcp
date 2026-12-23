@@ -12,6 +12,7 @@ from zoneinfo import ZoneInfo
 DAYS = ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday")
 SLOTS = ("lunch", "dinner")
 WEEK_STATUSES = ("draft", "validated", "shopped")
+MAX_ID = 2**63 - 1  # SQLite integer range
 
 DEFAULT_PREFERENCES = {
     # Which meals get planned, per weekday.
@@ -84,8 +85,10 @@ def format_quantity(value: float, unit: str) -> str:
         number = math.ceil(value - 1e-9)
     elif value >= 100:
         number = round(value / 10) * 10
-    else:
+    elif value >= 1:
         number = round(value, 1)
+    else:
+        number = float(f"{value:.2g}")  # 0.04 kg stays 0.04, not 0
     if number == int(number):
         number = int(number)
     return f"{number} {unit}".strip()
@@ -140,7 +143,10 @@ class MenuDB:
     def find_recipe(self, ref: int | str) -> dict:
         """A recipe by id, or by name (case-insensitive)."""
         if isinstance(ref, int) or str(ref).isdigit():
-            row = self.db.execute("SELECT * FROM recipes WHERE id = ?", (int(ref),)).fetchone()
+            recipe_id = int(ref)
+            row = None
+            if 0 < recipe_id <= MAX_ID:
+                row = self.db.execute("SELECT * FROM recipes WHERE id = ?", (recipe_id,)).fetchone()
         else:
             row = self.db.execute("SELECT * FROM recipes WHERE name = ?", (ref.strip(),)).fetchone()
         if not row:
@@ -170,7 +176,7 @@ class MenuDB:
         return result
 
     def save_recipe(self, data: dict, recipe_id: int | None = None) -> dict:
-        now = time.time()
+        stamp = time.time()
         values = {
             "name": data["name"].strip(),
             "servings": data["servings"],
@@ -186,14 +192,14 @@ class MenuDB:
                 cur = self.db.execute(
                     f"INSERT INTO recipes ({', '.join(values)}, created_at, updated_at) "
                     f"VALUES ({', '.join('?' * len(values))}, ?, ?)",
-                    (*values.values(), now, now),
+                    (*values.values(), stamp, stamp),
                 )
                 recipe_id = cur.lastrowid
             else:
                 self.find_recipe(recipe_id)
                 self.db.execute(
                     f"UPDATE recipes SET {', '.join(f'{k} = ?' for k in values)}, updated_at = ? WHERE id = ?",
-                    (*values.values(), now, recipe_id),
+                    (*values.values(), stamp, recipe_id),
                 )
         except sqlite3.IntegrityError as e:
             self.db.rollback()
