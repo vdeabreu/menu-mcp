@@ -161,3 +161,15 @@ def test_next_meal(tmp_path):
     assert db.next_meal(datetime(2027, 1, 4, 15, 0, tzinfo=tz))["title"] == "B"
     assert db.next_meal(datetime(2027, 1, 4, 23, 0, tzinfo=tz))["title"] == "C"
     assert db.next_meal(datetime(2027, 1, 6, 9, 0, tzinfo=tz)) is None
+
+
+def test_validation_returns_shopping_and_shopped_is_final(call):
+    call("save_recipe", recipe=OMELETTE)
+    call("set_meals", meals=[{"date": MONDAY, "slot": "dinner", "recipe": "Omelette", "covers": 4}])
+    out = call("set_week_status", week=MONDAY, status="validated")
+    assert out["status"] == "validated" and "set_week_status" in out["next_step"]
+    assert {"name": "Œuf", "spec": "8", "for": ["Omelette"]} in out["shopping"]["items"]
+    assert "shopping" not in call("set_week_status", week=MONDAY, status="shopped")
+    with pytest.raises(ToolError, match="already shopped"):
+        call("set_week_status", week=MONDAY, status="validated")
+    assert call("set_week_status", week=MONDAY, status="draft")["status"] == "draft"

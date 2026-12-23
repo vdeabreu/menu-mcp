@@ -230,9 +230,27 @@ def register(mcp: MCPServer, db: MenuDB, log_calls: bool = False) -> None:
         week: Annotated[date, Field(description="Any day of the week (YYYY-MM-DD)")],
         status: Literal["draft", "validated", "shopped"],
     ) -> dict:
-        """Mark a week as draft, validated (the user approved the plan) or shopped (ingredients added to the
-        shopping list)."""
-        return db.set_week_status(week, status)
+        """Mark a week as draft, validated (a member of the household approved the plan) or shopped
+        (ingredients added to the shopping list).
+
+        Validating returns the week's shopping list: add it to the shopping-list app right away, then mark the
+        week shopped. A shopped week can't go back to validated (set it to draft to re-plan it).
+        """
+        monday = week_start(week)
+        if status == "validated" and db.week_status(monday) == "shopped":
+            raise ValueError(
+                f"The week of {monday} is already shopped: its ingredients are on the shopping list. "
+                "Set it to draft first if it needs re-planning."
+            )
+        result = db.set_week_status(monday, status)
+        if status == "validated":
+            result["shopping"] = db.shopping_list(monday, 7)
+            result["next_step"] = (
+                "Now add `shopping.items` to the shopping list (check it first to avoid duplicates, one call), "
+                "mention `shopping.pantry_check`, then call set_week_status with status shopped. If you have no "
+                "shopping-list tool, tell the user the week is validated but the shopping still has to be added."
+            )
+        return result
 
     @tool(READ_ONLY)
     async def shopping_list(start: Start = None, days: Days = 7) -> dict:
@@ -257,9 +275,9 @@ def register(mcp: MCPServer, db: MenuDB, log_calls: bool = False) -> None:
             "4. Save the proposal as a draft so the household can see it on the page: save_recipe for new "
             "recipes, set_meals, set_week_status draft. Show it as a table (day, lunch, dinner, covers) and WAIT "
             "for approval. Adjust the draft on request.\n"
-            "5. Once someone explicitly approves: set_week_status validated.\n"
-            "6. If the week isn't shopped yet: shopping_list, then look at the current shopping list and add the "
-            "missing items in one call; mention `pantry_check` items. Finally set_week_status shopped."
+            "5. Once someone explicitly approves: set_week_status validated. It returns the shopping list.\n"
+            "6. Right away: look at the current shopping list, add the missing items in one call, mention the "
+            "`pantry_check` items, then set_week_status shopped."
         )
 
 
