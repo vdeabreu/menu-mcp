@@ -1,0 +1,60 @@
+# AGENTS.md
+
+Notes for coding agents (and humans) working on this repository. The README covers
+what the project does and how to set it up; this file covers what to keep in mind
+when changing it.
+
+## Layout
+
+- `src/menu_mcp/db.py`: the data model (recipes, meals, weeks, preferences), the
+  shopping-list aggregation and `next_meal`. Tables live in the same SQLite file
+  as the OAuth store; preferences are a `kv` row (`kind = 'prefs'`).
+- `src/menu_mcp/tools.py`: every tool and prompt, plus `INSTRUCTIONS`.
+  `register()` is the only place tools are defined.
+- `src/menu_mcp/web.py`: the public read-only page and JSON API, mounted as custom
+  routes of the MCP server (no OAuth on them).
+- `src/menu_mcp/server.py`: remote HTTP server (OAuth, audit log, web routes).
+  `src/menu_mcp/__main__.py`: local stdio server.
+- `src/menu_mcp/auth.py`, `store.py`: copied from bring-mcp (itself from
+  proton-mcp). A security fix in one probably applies to the others.
+
+## Commands
+
+```bash
+pip install -e ".[dev]"
+pytest
+ruff check .
+docker build -t menu-mcp .
+```
+
+`server.py` reads its configuration at import time, so `tests/test_server.py`
+imports it in a subprocess.
+
+## Invariants: don't break these
+
+- **Bounded inputs.** Names, lines and texts go through the `Name` / `Line` /
+  `Text` types in `tools.py` (length limits, no control characters).
+- **The web side is read-only and public.** No write route, no script on the
+  page (strict CSP), everything escaped with `html.escape`. Recipe names, notes
+  and source URLs are user content.
+- **`set_meals` is all or nothing.** The tool wrapper rolls back on error; only
+  commit after the whole batch succeeded.
+- **The server never talks to the shopping-list app.** `shopping_list` returns
+  items; the model adds them with the other connector after the user validated
+  the plan. Keep it decoupled.
+- **Errors are readable, internals aren't.** `ValueError` becomes a `ToolError`
+  with its message; anything else is logged and reported generically.
+- **Private data directory** (0700) and SQLite file (0600): it holds OAuth tokens.
+- **Remote hardening** as in bring-mcp: loopback listen unless
+  `ALLOW_NON_LOOPBACK_LISTEN=true`, 20+ character `MCP_PASSWORD`, claude.ai
+  redirect URIs only, `FORWARDED_ALLOW_IPS` never `"*"`.
+
+## Conventions
+
+- Python 3.12+, ruff with line length 120. Code, docs and tool descriptions in
+  English; web page strings in `web.STRINGS` (en, fr).
+- Weeks start on Monday. Dates are ISO strings in the database; "today" comes
+  from `db.now()` (`TIMEZONE`).
+- Add a test with each change.
+- Keep the repo generic: no personal domains, IPs, host names or household data
+  (use `menu.example.com`).

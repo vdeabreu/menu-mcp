@@ -1,0 +1,52 @@
+[project]
+name = "menu-mcp"
+version = "0.1.0"
+description = "MCP server to plan the week's meals, keep a recipe book and publish the plan on a web page"
+readme = "README.md"
+license = "MIT"
+authors = [{ name = "Victor De Abreu" }]
+requires-python = ">=3.12"
+keywords = ["mcp", "mcp-server", "meal-planning", "recipes", "menu", "claude"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: End Users/Desktop",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Topic :: Home Automation",
+]
+dependencies = [
+    "mcp==2.3.0",
+    "uvicorn>=0.30",
+    # IANA time zones for TIMEZONE, also on systems without /usr/share/zoneinfo (slim images).
+    "tzdata>=2024.1",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8", "ruff>=0.6", "httpx>=0.27"]
+
+[project.urls]
+Homepage = "https://github.com/vdeabreu/menu-mcp"
+Issues = "https://github.com/vdeabreu/menu-mcp/issues"
+
+[project.scripts]
+menu-mcp = "menu_mcp.__main__:main"
+menu-mcp-remote = "menu_mcp.server:main"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/menu_mcp"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
+
+[tool.ruff]
+line-length = 120
+target-version = "py312"
+extend-exclude = [".venv"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "B", "UP"]

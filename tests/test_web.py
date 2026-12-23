@@ -1,0 +1,64 @@
+"""Public web page and JSON API."""
+
+from datetime import date, datetime
+from zoneinfo import ZoneInfo
+
+import pytest
+from starlette.applications import Starlette
+from starlette.routing import Route
+from starlette.testclient import TestClient
+
+from menu_mcp import web
+from menu_mcp.db import MenuDB
+from menu_mcp.store import Store
+
+NOW = datetime(2027, 1, 4, 10, 0, tzinfo=ZoneInfo("Europe/Paris"))  # a Monday
+
+
+@pytest.fixture
+def client(tmp_path, monkeypatch):
+    monkeypatch.setattr(web, "now", lambda: NOW)
+    monkeypatch.setenv("PAGE_LANG", "fr")
+    db = MenuDB(Store(tmp_path / "db.sqlite").db)
+    recipe = db.save_recipe({
+        "name": "Gratin <b>dauphinois</b>", "servings": 4, "steps": "Éplucher\nCuire",
+        "ingredients": [{"name": "Pommes de terre", "quantity": 1, "unit": "kg"}],
+        "source_url": "https://example.com/gratin",
+    })
+    db.set_meal(date(2027, 1, 4), "lunch", recipe["id"], "", 3, "les filles sont là")
+    db.set_meal(date(2027, 1, 4), "dinner", None, "Restes", 2, "")
+    db.commit()
+    w = web.Web(db)
+    app = Starlette(routes=[
+        Route("/", w.week_page), Route("/recipe/{id:int}", w.recipe_page),
+        Route("/api/next", w.api_next), Route("/api/today", w.api_today), Route("/api/week", w.api_week),
+    ])
+    return TestClient(app)
+
+
+def test_week_page_escapes_and_highlights(client):
+    r = client.get("/")
+    assert r.status_code == 200
+    assert "Semaine du 4 janvier" in r.text
+    assert "Gratin &lt;b&gt;dauphinois&lt;/b&gt;" in r.text and "<b>dauphinois" not in r.text
+    assert 'class="hero"' in r.text and "3 pers." in r.text and "les filles sont là" in r.text
+    assert "script-src" not in r.headers["content-security-policy"]
+    assert "frame-ancestors 'none'" in r.headers["content-security-policy"]
+
+
+def test_other_week_and_bad_param(client):
+    assert "Semaine du 11 janvier" in client.get("/?week=2027-01-13").text
+    assert client.get("/?week=garbage").status_code == 200
+
+
+def test_recipe_page(client):
+    r = client.get("/recipe/1")
+    assert "<li>1 kg Pommes de terre</li>" in r.text and "<li>Cuire</li>" in r.text
+    assert client.get("/recipe/99").status_code == 404
+
+
+def test_api(client):
+    assert client.get("/api/next").json()["dish"] == "Gratin <b>dauphinois</b>"
+    today = client.get("/api/today").json()
+    assert today["weekday"] == "monday" and [m["dish"] for m in today["meals"]][1] == "Restes"
+    assert len(client.get("/api/week?start=2027-01-06").json()["meals"]) == 2
