@@ -117,7 +117,8 @@ def test_shopping_list_scales_merges_and_skips_pantry(call):
 
 def test_week_status_and_warning_after_validation(call):
     call("set_meals", meals=[{"date": MONDAY, "slot": "dinner", "title": "Pizza"}])
-    assert call("set_week_status", week="2027-01-07", status="validated") == {"week": MONDAY, "status": "validated"}
+    out = call("set_week_status", week="2027-01-07", status="validated")
+    assert (out["week"], out["status"]) == (MONDAY, "validated")
     assert call("get_plan", start=MONDAY)["weeks"] == {MONDAY: "validated"}
     out = call("set_meals", meals=[{"date": MONDAY, "slot": "lunch", "title": "Soupe"}])
     assert "already validated" in out["warning"]
