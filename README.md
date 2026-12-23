@@ -1,25 +1,32 @@
 # menu-mcp
 
-An MCP server to plan the household's meals with Claude: a recipe book, a weekly
-meal plan with a number of covers per meal, planning preferences, and a shopping
-list computed from the plan. The plan is also published on a read-only web page
-and a small JSON API, for a dashboard or a phone widget.
+[![CI](https://github.com/vdeabreu/menu-mcp/actions/workflows/ci.yml/badge.svg)](https://github.com/vdeabreu/menu-mcp/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue)](https://github.com/vdeabreu/menu-mcp/blob/main/LICENSE)
 
-It pairs well with a shopping-list MCP server such as
-[bring-mcp](https://github.com/vdeabreu/bring-mcp): `shopping_list` returns items
-ready to be added there.
+<!-- mcp-name: io.github.vdeabreu/menu-mcp -->
+
+An [MCP](https://modelcontextprotocol.io) server to plan a household's meals with
+Claude (or any MCP client): a recipe book, a weekly meal plan with a number of
+covers per meal, planning preferences, and a shopping list scaled from the plan.
+The plan is also published on a read-only web page and a small JSON API, for a
+dashboard or a phone widget.
+
+It pairs well with a shopping-list server such as
+[bring-mcp](https://github.com/vdeabreu/bring-mcp): validating a week returns
+items ready to be added there.
 
 ## How it's meant to be used
 
-1. Set your preferences once: which meals to plan each weekday, the default
-   number of covers (weekday lunch, weekday dinner, weekend lunch, weekend dinner),
-   meal times, free-text notes.
+1. Set the preferences once: which meals to plan each weekday, the default
+   number of covers (weekday lunch, weekday dinner, weekend lunch, weekend
+   dinner), meal times, and free-text notes for the planner.
 2. Each week, ask Claude to plan next week (prompt `plan_week`). It reads the
-   preferences and the recipe book, can adjust covers from your calendar, proposes
-   a plan and waits for your approval.
-3. Once approved, the plan is saved and marked *validated*, the ingredients are
-   scaled to each meal's covers, merged, and added to your shopping list. The week
-   is then marked *shopped*.
+   preferences and the recipe book, can adjust covers from your calendar, and
+   saves its proposal as a **draft**, which the page shows with a banner.
+3. Anyone in the household who has the connector can adjust the draft. When one
+   of you approves, the week is **validated**: the response holds the
+   ingredients, scaled to each meal's covers and merged, and Claude adds them to
+   your shopping list right away, then marks the week **shopped**.
 4. The web page shows the week and the next meal; `/api/next` feeds a widget.
 
 The recipe book starts empty and grows as you plan: Claude saves the recipes you
@@ -34,7 +41,7 @@ agree on.
 | `get_recipe` / `save_recipe` / `delete_recipe` | The recipe book (quantities for `servings`) |
 | `get_plan` | Planned meals per day, meals still to plan, week status |
 | `set_meals` / `clear_meals` | Plan meals: a recipe or a free title ("Leftovers"), covers, notes |
-| `set_week_status` | `draft` → `validated` → `shopped` |
+| `set_week_status` | `draft` → `validated` (returns the shopping list) → `shopped` |
 | `shopping_list` | Ingredients of the planned meals, scaled and merged, as name + spec |
 
 Prompt: `plan_week(start, notes)`.
@@ -65,46 +72,103 @@ sensor:
     scan_interval: 900
 ```
 
-## Configuration
+## Local setup (Claude Desktop)
+
+Requirements: [uv](https://docs.astral.sh/uv/) (or Python 3.12+).
+
+Add the server to `claude_desktop_config.json` (Claude Desktop → Settings →
+Developer → Edit Config):
+
+```json
+{
+  "mcpServers": {
+    "menu": {
+      "command": "uvx",
+      "args": ["menu-mcp"],
+      "env": { "TIMEZONE": "Europe/Paris" }
+    }
+  }
+}
+```
+
+Fully quit and restart Claude Desktop after editing the file. Without uv:
+`pip install menu-mcp`, then use `"command": "menu-mcp"` and no `args`. The local
+server has the tools only; the web page comes with the remote server.
+
+### Configuration
 
 | Variable | Default | |
 | --- | --- | --- |
 | `TIMEZONE` | `UTC` | IANA time zone for "today" and the next meal |
-| `PAGE_LANG` | `en` | Web page language: `en` or `fr` |
-| `DATA_DIR` | `~/.menu-mcp` | Where the SQLite file lives |
+| `DATA_DIR` | `~/.menu-mcp` | Where the SQLite file (recipes, plan, preferences, OAuth tokens) is kept |
+| `PAGE_LANG` | `en` | Remote only: web page language, `en` or `fr` |
 | `MCP_PASSWORD` | | Remote only: OAuth password page, 20+ characters |
 | `PUBLIC_URL` | | Remote only: public https base URL |
 | `PORT` | `8768` | Remote only |
 | `LISTEN_HOST` | `127.0.0.1` | Remote only |
 | `ALLOWED_REDIRECT_URIS` | claude.ai callbacks | Remote only |
 
-## Running
+## Remote setup (claude.ai connector)
 
-Local (Claude Desktop, stdio):
+`python -m menu_mcp.server` (or `menu-mcp-remote`) serves the same tools over
+streamable HTTP, behind a single-user OAuth password page, for claude.ai on the
+web and mobile, plus the public page and API. A Dockerfile and compose file are
+included, plus Apache and Caddy configs that only let Anthropic's IP ranges reach
+`/mcp` and leave the page open.
 
-```json
-{ "mcpServers": { "menu": { "command": "menu-mcp", "env": { "TIMEZONE": "Europe/Paris" } } } }
-```
+Several people can connect their own claude.ai account with the same password:
+they all work on the same plan.
 
-Remote (claude.ai connector): same setup as bring-mcp, see
-[docs/deploy.md](https://github.com/vdeabreu/menu-mcp/blob/main/docs/deploy.md).
-Unlike `/mcp`, the reverse proxy must leave `/`, `/recipe/` and `/api/` open.
+See **[docs/deploy.md](https://github.com/vdeabreu/menu-mcp/blob/main/docs/deploy.md)**
+for the full guide (Docker, reverse proxy, claude.ai, backups).
 
 ## Security
 
-- `/mcp` needs an OAuth token obtained through a password page; after 5 wrong
-  passwords in 15 minutes, login is locked for 15 minutes.
-- The web page and API are public by design and read-only. They send a strict
-  Content-Security-Policy (no scripts) and `noindex`.
-- Every tool call is logged with its arguments.
-- The data directory is 0700 and the SQLite file 0600 (it holds OAuth tokens).
+- **What's at stake.** The server holds your recipes, meal plans and
+  preferences; connected clients can change them. The page shows the plan, the
+  recipes and the meal notes to anyone who has the URL (`noindex`, but not
+  secret).
+- **The public side is read-only.** No write route, no script on the page (strict
+  Content-Security-Policy), every value escaped.
+- **Inputs are bounded.** Names, notes and recipe texts are length-limited and
+  free of control characters; `delete_recipe` and `clear_meals` carry the MCP
+  `destructiveHint`, so clients can ask before running them.
+- **Remote mode**: the same hardening as bring-mcp and proton-mcp. OAuth with a
+  20+ character password, a lockout after 5 failures, claude.ai callbacks only,
+  a capped number of clients, a password page that can't be framed, `/mcp`
+  restricted to Anthropic's outbound IPs by the reverse proxy, a refusal to
+  listen on a public address, every tool call logged, a read-only and
+  unprivileged container.
+- **Remote mode, known limits:** the lockout is global, and anyone can add your
+  server URL to *their own* claude.ai account and send you the resulting
+  authorization link: only type the password right after clicking *Connect*
+  yourself.
+
+To report a vulnerability, see
+[SECURITY.md](https://github.com/vdeabreu/menu-mcp/blob/main/SECURITY.md).
+
+## Limitations
+
+- Ingredient merging ignores case, accents and a final `s`/`x`; it doesn't know
+  other plurals or synonyms. Units aren't converted: quantities in the same unit
+  are summed, 200 g and 1 kg of the same ingredient are listed side by side
+  ("200 g + 1 kg").
+- Weeks start on Monday; meals are lunch and dinner only.
+- One household per server: everyone who connects shares the same data.
 
 ## Development
 
 ```bash
+git clone https://github.com/vdeabreu/menu-mcp && cd menu-mcp
 pip install -e ".[dev]"
 pytest
 ruff check .
 ```
 
-MIT licence.
+Tests use a temporary database: tools (preferences, recipes, all-or-nothing
+plans, scaled and merged shopping list, week statuses), the public page (escaping,
+headers, edge-case parameters), the OAuth flow and the startup checks.
+
+## License
+
+MIT.

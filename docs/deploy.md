@@ -5,7 +5,7 @@ connector in claude.ai (web and mobile). It was written for Debian 13 with
 Docker, but any Linux with Docker and a reverse proxy works.
 
 ```
-claude.ai ──HTTPS──> reverse proxy :443 (menu.example.com) ──> 127.0.0.1:8768 menu-mcp (Docker) ──HTTPS──> (no outbound calls)
+claude.ai ──HTTPS──> reverse proxy :443 (menu.example.com) ──> 127.0.0.1:8768 menu-mcp (Docker)
 ```
 
 - Only the reverse proxy is reachable from the internet. The container's port is
@@ -29,7 +29,7 @@ git clone https://github.com/vdeabreu/menu-mcp && cd menu-mcp
 cp .env.example .env && chmod 600 .env
 mkdir -p data && chmod 700 data
 openssl rand -base64 30          # -> MCP_PASSWORD
-nano .env                        # MCP_PASSWORD, PUBLIC_URL
+nano .env                        # MCP_PASSWORD, PUBLIC_URL, TIMEZONE, PAGE_LANG
 docker compose up -d --build
 docker logs menu-mcp            # "starting on 0.0.0.0:8768, public https://menu.example.com"
 curl -s http://127.0.0.1:8768/health
@@ -70,6 +70,20 @@ authorization goes to **claude.ai**. Type `MCP_PASSWORD`.
 Only type the password on a page you opened by clicking *Connect* yourself: an
 authorization link someone sends you would connect *their* account.
 
+## Backups
+
+Recipes, plans and preferences live in `data/menu-mcp.sqlite`, with the OAuth
+tokens. Back it up with SQLite's online backup (safe while the server runs), for
+example daily from cron:
+
+```bash
+docker exec menu-mcp python -c "import sqlite3; s = sqlite3.connect('/data/menu-mcp.sqlite'); \
+d = sqlite3.connect('/data/backup.sqlite'); s.backup(d); d.close()"
+cp data/backup.sqlite ~/backups/menu-mcp-$(date +%F).sqlite
+```
+
+The backup holds OAuth tokens: keep it private.
+
 ## Hardening checklist
 
 - Automatic security updates: `sudo apt install unattended-upgrades`.
@@ -87,6 +101,11 @@ authorization link someone sends you would connect *their* account.
 ## Revoke access
 
 - Stop everything: `docker compose down`.
-- Revoke all claude.ai tokens: `docker compose down`, delete `data/menu-mcp.sqlite`
-  (this also deletes your recipes and meal plan: back the file up first, or delete only the `kv` rows whose kind isn't `prefs`), then `docker compose up -d` and reconnect the
-  connector.
+- Revoke all claude.ai tokens without losing recipes and plans: remove the
+  OAuth rows, then reconnect the connector:
+
+  ```bash
+  docker exec menu-mcp python -c "from menu_mcp.store import Store, db_path; s = Store(db_path()); \
+  s.db.execute(\"DELETE FROM kv WHERE kind != 'prefs'\"); s.db.commit()"
+  docker compose restart
+  ```

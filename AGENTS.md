@@ -30,6 +30,16 @@ docker build -t menu-mcp .
 `server.py` reads its configuration at import time, so `tests/test_server.py`
 imports it in a subprocess.
 
+## Releasing
+
+Same process as bring-mcp: bump `version` in `pyproject.toml`, commit, push a tag
+`vX.Y.Z`. `.github/workflows/release.yml` checks the tag, runs the tests,
+publishes to PyPI (trusted publishing, environment `pypi`, to be set up on
+pypi.org first), then `server.json` to the MCP Registry as
+`io.github.vdeabreu/menu-mcp`. Keep the `mcp-name:` comment at the top of the
+README. Never move or reuse a tag. A new environment variable goes in the README
+configuration table, `.env.example` and `server.json`.
+
 ## Invariants: don't break these
 
 - **Bounded inputs.** Names, lines and texts go through the `Name` / `Line` /
@@ -42,6 +52,11 @@ imports it in a subprocess.
 - **The server never talks to the shopping-list app.** `shopping_list` returns
   items; the model adds them with the other connector after the user validated
   the plan. Keep it decoupled.
+- **Validation hands over the shopping list.** `set_week_status validated`
+  returns it so the validating client adds it at once; a shopped week can't be
+  validated again (no double shopping). Keep that guard.
+- **Bad query parameters never break the page.** Out-of-range dates fall back to
+  this week, unknown or huge recipe ids are a 404.
 - **Errors are readable, internals aren't.** `ValueError` becomes a `ToolError`
   with its message; anything else is logged and reported generically.
 - **Private data directory** (0700) and SQLite file (0600): it holds OAuth tokens.

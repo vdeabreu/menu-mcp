@@ -1,0 +1,32 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.vdeabreu/menu-mcp",
+  "title": "Meal planner",
+  "description": "Plan the week's meals: recipe book, covers per meal, scaled shopping list and a public plan page.",
+  "repository": {
+    "url": "https://github.com/vdeabreu/menu-mcp",
+    "source": "github"
+  },
+  "version": "0.1.0",
+  "packages": [
+    {
+      "registryType": "pypi",
+      "identifier": "menu-mcp",
+      "version": "0.1.0",
+      "runtimeHint": "uvx",
+      "transport": {
+        "type": "stdio"
+      },
+      "environmentVariables": [
+        {
+          "name": "TIMEZONE",
+          "description": "IANA time zone for today and the next meal, e.g. Europe/Paris (default: UTC)"
+        },
+        {
+          "name": "DATA_DIR",
+          "description": "Where the SQLite file is kept (default: ~/.menu-mcp)"
+        }
+      ]
+    }
+  ]
+}
