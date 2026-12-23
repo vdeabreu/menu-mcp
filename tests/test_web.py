@@ -89,3 +89,8 @@ def test_zero_covers_not_shown(client):
     client.db.set_meal(date(2027, 1, 5), "lunch", None, "Resto", 0, "")
     client.db.commit()
     assert "0 pers." not in client.get("/").text
+
+
+def test_shopped_label(client):
+    client.db.set_week_status(date(2027, 1, 4), "shopped")
+    assert "Liste de courses synchronisée" in client.get("/").text
