@@ -28,6 +28,7 @@ STRINGS = {
         "months": ["January", "February", "March", "April", "May", "June", "July", "August", "September",
                    "October", "November", "December"],
         "not_found": "Recipe not found",
+        "draft_banner": "Proposal awaiting approval: these meals may still change.",
     },
     "fr": {
         "title": "Menus", "week": "Semaine du {d}", "prev": "← Précédente", "next": "Suivante →",
@@ -40,6 +41,7 @@ STRINGS = {
         "months": ["janvier", "février", "mars", "avril", "mai", "juin", "juillet", "août", "septembre",
                    "octobre", "novembre", "décembre"],
         "not_found": "Recette introuvable",
+        "draft_banner": "Proposition en attente de validation : ces repas peuvent encore changer.",
     },
 }
 
@@ -69,6 +71,8 @@ font-weight:400}.meal.next .dish{color:var(--accent)}
 @media (max-width:600px){.day{grid-template-columns:1fr 1fr}.day .name{grid-column:1/-1}}
 .recipe{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:18px}
 .recipe ul{padding-left:20px}.recipe ol{padding-left:22px}.recipe li{margin:3px 0}
+.draft{border:1px dashed var(--accent);color:var(--accent);background:var(--soft);border-radius:12px;
+padding:10px 14px;margin-bottom:14px;font-size:.92rem}
 .muted{color:var(--muted)}.tags span{display:inline-block;font-size:.75rem;background:var(--soft);
 color:var(--accent);border-radius:99px;padding:1px 8px;margin:0 4px 4px 0}
 """
@@ -135,6 +139,8 @@ class Web:
             f'</h1><nav class="nav"><a href="?week={prev}">{s["prev"]}</a>'
             f'<a href="./">{s["this_week"]}</a><a href="?week={nxt}">{s["next"]}</a></nav></div>'
         )
+        if status == "draft":
+            parts.append(f'<div class="draft">{_e(s["draft_banner"])}</div>')
         if upcoming and start <= date.fromisoformat(upcoming["date"]) < start + timedelta(days=7):
             day = date.fromisoformat(upcoming["date"])
             when = s["today"] if day == today else s["days"][day.weekday()]

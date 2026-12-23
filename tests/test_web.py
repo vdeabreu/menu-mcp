@@ -33,7 +33,9 @@ def client(tmp_path, monkeypatch):
         Route("/", w.week_page), Route("/recipe/{id:int}", w.recipe_page),
         Route("/api/next", w.api_next), Route("/api/today", w.api_today), Route("/api/week", w.api_week),
     ])
-    return TestClient(app)
+    test_client = TestClient(app)
+    test_client.db = db
+    return test_client
 
 
 def test_week_page_escapes_and_highlights(client):
@@ -62,3 +64,13 @@ def test_api(client):
     today = client.get("/api/today").json()
     assert today["weekday"] == "monday" and [m["dish"] for m in today["meals"]][1] == "Restes"
     assert len(client.get("/api/week?start=2027-01-06").json()["meals"]) == 2
+
+
+
+def test_draft_banner(client):
+    assert "en attente de validation" not in client.get("/").text
+    client.db.set_week_status(date(2027, 1, 4), "draft")
+    page = client.get("/").text
+    assert "Brouillon" in page and "en attente de validation" in page
+    client.db.set_week_status(date(2027, 1, 4), "validated")
+    assert "en attente de validation" not in client.get("/").text
