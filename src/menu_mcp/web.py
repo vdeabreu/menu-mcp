@@ -8,6 +8,7 @@ and it also sets a cookie so the plain page recognises them in that browser.
 import html
 import os
 from datetime import date, timedelta
+from pathlib import Path
 from urllib.parse import urlsplit
 
 from starlette.requests import Request
@@ -16,7 +17,7 @@ from starlette.responses import HTMLResponse, JSONResponse, RedirectResponse, Re
 from .db import DAYS, MenuDB, now, week_start
 
 HEADERS = {
-    "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; img-src data:; "
+    "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; img-src 'self' data:; "
     "frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
     "X-Content-Type-Options": "nosniff",
     # same-origin, not no-referrer: with no-referrer, browsers send "Origin: null" on the vote form and the
@@ -26,6 +27,8 @@ HEADERS = {
     "Cache-Control": "private, no-cache",
     "Vary": "Cookie",
 }
+STATIC = Path(__file__).parent / "static"
+ICONS = ("apple-touch-icon.png", "icon-512.png", "favicon.png")
 COOKIE = "menu_voter"
 COOKIE_MAX_AGE = 2 * 365 * 24 * 3600
 VOTE_ICONS = {1: "👍", -1: "👎"}
@@ -121,6 +124,10 @@ def _page(title: str, body: str, status: int = 200) -> HTMLResponse:
         f'<!doctype html><html lang="{_e(os.environ.get("PAGE_LANG", "en"))}"><head><meta charset="utf-8">'
         '<meta name="viewport" content="width=device-width,initial-scale=1">'
         '<meta name="robots" content="noindex">'
+        f'<meta name="apple-mobile-web-app-title" content="{_e(_lang()["title"])}">'
+        '<meta name="theme-color" content="#c4572a">'
+        '<link rel="icon" type="image/png" href="/favicon.png">'
+        '<link rel="apple-touch-icon" href="/apple-touch-icon.png">'
         f"<title>{_e(title)}</title><style>{CSS}</style></head><body><main>{body}</main></body></html>"
     )
     return HTMLResponse(doc, status_code=status, headers=HEADERS)
@@ -151,6 +158,7 @@ class Web:
     def __init__(self, db: MenuDB, public_url: str = ""):
         self.db = db
         self.public_host = urlsplit(public_url).netloc
+        self.icons = {name: (STATIC / name).read_bytes() for name in ICONS}
         self.secure_cookie = public_url.startswith("https://")
 
     def _voter(self, request: Request) -> str | None:
@@ -340,8 +348,17 @@ class Web:
             return Response("Bad request", status_code=400)
         return RedirectResponse(_safe_back(form.get("back")), status_code=303)
 
+    async def icon(self, request: Request) -> Response:
+        name = request.url.path.lstrip("/")
+        if name == "favicon.ico":
+            name = "favicon.png"
+        return Response(self.icons[name], media_type="image/png",
+                        headers={"Cache-Control": "public, max-age=86400", "X-Content-Type-Options": "nosniff"})
+
     def mount(self, mcp) -> None:
         """Add the public routes to an MCPServer (no OAuth on these)."""
+        for name in (*ICONS, "favicon.ico"):
+            mcp.custom_route(f"/{name}", methods=["GET"])(self.icon)
         mcp.custom_route("/vote/{key}", methods=["GET"])(self.vote_link)
         mcp.custom_route("/vote", methods=["POST"])(self.vote)
         mcp.custom_route("/", methods=["GET"])(self.week_page)

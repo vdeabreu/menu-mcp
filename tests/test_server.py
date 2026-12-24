@@ -40,3 +40,16 @@ def test_page_is_public_but_mcp_needs_a_token(tmp_path):
     r = _run(tmp_path, code, PUBLIC_URL="http://127.0.0.1:8768")
     assert r.returncode == 0, r.stderr
     assert r.stdout.split() == ["200", "200", "401", "200"]
+
+
+def test_icons_are_served_and_declared(tmp_path):
+    code = (
+        "from starlette.testclient import TestClient; from menu_mcp import server; "
+        "c = TestClient(server.mcp.streamable_http_app(host='127.0.0.1'), base_url='http://127.0.0.1:8768'); "
+        "rs = [c.get(p) for p in ('/apple-touch-icon.png', '/icon-512.png', '/favicon.png', '/favicon.ico')]; "
+        "print([(r.status_code, r.headers['content-type'], r.content[:4] == b'\\x89PNG') for r in rs]); "
+        "print('apple-touch-icon' in c.get('/').text)"
+    )
+    r = _run(tmp_path, code, PUBLIC_URL="http://127.0.0.1:8768")
+    assert r.returncode == 0, r.stderr
+    assert r.stdout.splitlines() == [str([(200, "image/png", True)] * 4), "True"]
