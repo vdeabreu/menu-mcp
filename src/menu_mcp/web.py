@@ -18,7 +18,9 @@ HEADERS = {
     "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; img-src data:; "
     "frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
     "X-Content-Type-Options": "nosniff",
-    "Referrer-Policy": "no-referrer",
+    # same-origin, not no-referrer: with no-referrer, browsers send "Origin: null" on the vote form and the
+    # Origin check below would refuse every vote. Other sites still get no referrer.
+    "Referrer-Policy": "same-origin",
     # Voters see their buttons: the page depends on the cookie, keep it out of shared caches.
     "Cache-Control": "private, no-cache",
     "Vary": "Cookie",

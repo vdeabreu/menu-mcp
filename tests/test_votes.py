@@ -133,3 +133,10 @@ def test_voters_cli(tmp_path, monkeypatch, capsys):
     assert voters.main(["remove", "Alice"]) == 0
     assert voters.main(["remove", "Alice"]) == 1
     assert voters.main([]) == 2
+
+
+def test_page_lets_browsers_send_their_origin(site, db):
+    """With Referrer-Policy no-referrer, browsers send "Origin: null" on the form and every vote failed."""
+    assert site.get("/").headers["referrer-policy"] == "same-origin"
+    site.get(f"/vote/{db.add_voter('Alice')}")
+    assert site.post("/vote", data={"recipe": "1", "vote": "like"}, headers={"origin": "null"}).status_code == 403
