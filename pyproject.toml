@@ -15,7 +15,7 @@ classifiers = [
     "Topic :: Home Automation",
 ]
 dependencies = [
-    "mcp==2.3.0",
+    "mcp==2.4.0",
     "uvicorn>=0.30",
     # IANA time zones for TIMEZONE, also on systems without /usr/share/zoneinfo (slim images).
     "tzdata>=2024.1",
