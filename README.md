@@ -76,8 +76,10 @@ docker exec menu-mcp python -m menu_mcp.voters list
 docker exec menu-mcp python -m menu_mcp.voters remove Alice  # removes Alice and her votes
 ```
 
-Opening the link stores the key in a cookie (`HttpOnly`, `Secure`,
-`SameSite=Lax`) and redirects to the page. `add` on an existing name issues a new
+The link shows the plan with that member's buttons and can be bookmarked or
+added to the home screen. It also stores the key in a cookie (`HttpOnly`,
+`Secure`, `SameSite=Lax`), so the plain page recognises them in that browser; a
+"My voting link" footer, shown only to them, gives the link back. `add` on an existing name issues a new
 link and the old one stops working. Keys are stored hashed.
 
 Home Assistant example (REST sensor):

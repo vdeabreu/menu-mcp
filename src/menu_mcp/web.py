@@ -1,7 +1,8 @@
 """Public, read-only web page of the meal plan, a small JSON API for widgets, and recipe votes.
 
-Everyone sees the same read-only page. A household member who opened their personal link
-(/vote/<key>, see voters.py) gets a cookie, and like / dislike buttons under each recipe.
+Everyone sees the same read-only page. A household member's personal link (/vote/<key>, see
+voters.py) shows the same page with like / dislike buttons under each recipe; it can be bookmarked,
+and it also sets a cookie so the plain page recognises them in that browser.
 """
 
 import html
@@ -43,6 +44,7 @@ STRINGS = {
         "draft_banner": "Proposal awaiting approval: these meals may still change.",
         "like": "I like it", "dislike": "I don't like it", "voting_as": "Voting as {n}",
         "bad_link": "This voting link isn't valid (any more).",
+        "my_link": "My voting link", "my_link_hint": "bookmark it to be recognised in any browser",
     },
     "fr": {
         "title": "Menus", "week": "Semaine du {d}", "prev": "← Précédente", "next": "Suivante →",
@@ -58,6 +60,8 @@ STRINGS = {
         "draft_banner": "Proposition en attente de validation : ces repas peuvent encore changer.",
         "like": "J'aime", "dislike": "Je n'aime pas", "voting_as": "Vous votez en tant que {n}",
         "bad_link": "Ce lien de vote n'est pas (ou plus) valide.",
+        "my_link": "Mon lien de vote",
+        "my_link_hint": "à mettre en favori pour être reconnu dans n'importe quel navigateur",
     },
 }
 
@@ -93,6 +97,7 @@ padding:10px 14px;margin-bottom:14px;font-size:.92rem}
 .vote button{font:inherit;font-size:.95rem;line-height:1;padding:5px 9px;border-radius:99px;cursor:pointer;
 border:1px solid var(--line);background:var(--card);color:var(--ink)}
 .vote button.on{border-color:var(--accent);background:var(--soft)}
+.mylink{margin-top:18px;font-size:.82rem;color:var(--muted)}
 .vote .others{font-size:.78rem;color:var(--muted)}.voter{font-size:.8rem;color:var(--muted);margin-bottom:10px}
 .muted{color:var(--muted)}.tags span{display:inline-block;font-size:.75rem;background:var(--soft);
 color:var(--accent);border-radius:99px;padding:1px 8px;margin:0 4px 4px 0}
@@ -179,22 +184,31 @@ class Web:
         }
 
     async def week_page(self, request: Request) -> Response:
+        return self._week(request)
+
+    def _week(self, request: Request, key: str | None = None) -> Response:
+        """The week page; with `key` (personal link), for that voter and with links that keep the key."""
         s = _lang()
         today = now().date()
         start = week_start(_parse_day(request.query_params.get("week")) or today)
         plan = self.db.plan(start, 7)
         status = plan["weeks"].get(start.isoformat())
         upcoming = self.db.next_meal(now())
-        voter = self._voter(request)
-        back = f"/?week={start}" if request.query_params.get("week") else "/"
+        if key is None:
+            key = request.cookies.get(COOKIE)
+            base = "/"
+        else:
+            base = f"/vote/{key}"
+        voter = self.db.voter_for_key(key)
+        back = f"{base}?week={start}" if request.query_params.get("week") else base
 
         parts = ['<div class="top"><h1>', _e(s["week"].format(d=_long_date(start, s)))]
         if status:
             parts.append(f'<span class="badge">{_e(s["status"][status])}</span>')
         prev, nxt = start - timedelta(days=7), start + timedelta(days=7)
         parts.append(
-            f'</h1><nav class="nav"><a href="?week={prev}">{s["prev"]}</a>'
-            f'<a href="./">{s["this_week"]}</a><a href="?week={nxt}">{s["next"]}</a></nav></div>'
+            f'</h1><nav class="nav"><a href="{_e(base)}?week={prev}">{s["prev"]}</a>'
+            f'<a href="{_e(base)}">{s["this_week"]}</a><a href="{_e(base)}?week={nxt}">{s["next"]}</a></nav></div>'
         )
         if voter:
             parts.append(f'<div class="voter">{_e(s["voting_as"].format(n=voter))}</div>')
@@ -205,7 +219,7 @@ class Web:
             when = s["today"] if day == today else s["days"][day.weekday()]
             dish = _e(_dish(upcoming))
             if upcoming["recipe_id"]:
-                dish = f'<a href="recipe/{upcoming["recipe_id"]}">{dish}</a>'
+                dish = f'<a href="/recipe/{upcoming["recipe_id"]}">{dish}</a>'
             label = [s["next_meal"], _e(when), s[upcoming["slot"]].lower()]
             if upcoming["covers"]:
                 label.append(s["covers"].format(n=upcoming["covers"]))
@@ -227,7 +241,7 @@ class Web:
                 is_next = upcoming and upcoming["date"] == entry["date"] and upcoming["slot"] == slot
                 dish = _e(_dish(meal))
                 if meal["recipe_id"]:
-                    dish = f'<a href="recipe/{meal["recipe_id"]}">{dish}</a>'
+                    dish = f'<a href="/recipe/{meal["recipe_id"]}">{dish}</a>'
                 meta = " · ".join(
                     ([s["covers"].format(n=meal["covers"])] if meal["covers"] else [])
                     + ([_e(meal["notes"])] if meal["notes"] else [])
@@ -239,6 +253,10 @@ class Web:
                 )
             parts.append("</section>")
         parts.append("</div>")
+        if voter:  # only ever shown to the voter whose key this is
+            parts.append(
+                f'<p class="mylink"><a href="/vote/{_e(key)}">{s["my_link"]}</a> · {_e(s["my_link_hint"])}</p>'
+            )
         return _page(s["title"], "".join(parts))
 
     async def recipe_page(self, request: Request) -> Response:
@@ -246,7 +264,7 @@ class Web:
         try:
             recipe = self.db.find_recipe(int(request.path_params["id"]))
         except (ValueError, KeyError, OverflowError):
-            return _page(s["not_found"], f'<p><a href="../">{s["back"]}</a></p><h1>{s["not_found"]}</h1>', 404)
+            return _page(s["not_found"], f'<p><a href="/">{s["back"]}</a></p><h1>{s["not_found"]}</h1>', 404)
         meta = [s["servings"].format(n=recipe["servings"])]
         if recipe["prep_minutes"]:
             meta.append(s["minutes"].format(n=recipe["prep_minutes"]))
@@ -257,7 +275,7 @@ class Web:
             items.append(f"<li>{_e(amount + ' ' if amount else '')}{_e(ing['name'])}</li>")
         steps = [f"<li>{_e(line.strip())}</li>" for line in recipe["steps"].splitlines() if line.strip()]
         body = [
-            f'<p class="nav"><a href="../">{s["back"]}</a></p><article class="recipe">',
+            f'<p class="nav"><a href="/">{s["back"]}</a></p><article class="recipe">',
             f'<h1>{_e(recipe["name"])}</h1><p class="muted">{" · ".join(meta)}</p>',
         ]
         voter = self._voter(request)
@@ -294,13 +312,14 @@ class Web:
                             headers={"Cache-Control": "no-cache"})
 
     async def vote_link(self, request: Request) -> Response:
-        """Personal link: remember the voter in a cookie, then show the plan (the key leaves the URL)."""
+        """Personal link: the plan with this voter's buttons (bookmarkable). It also (re)sets the cookie so the
+        plain page recognises the voter in this browser."""
         key = request.path_params["key"]
         if not self.db.voter_for_key(key):
             s = _lang()
             return _page(s["title"], f'<p><a href="/">{s["back"]}</a></p><h1>{_e(s["bad_link"])}</h1>', 404)
-        response = RedirectResponse("/", status_code=303, headers={"Cache-Control": "no-store",
-                                                                   "Referrer-Policy": "no-referrer"})
+        response = self._week(request, key)
+        response.headers["Cache-Control"] = "no-store"
         response.set_cookie(COOKIE, key, max_age=COOKIE_MAX_AGE, path="/", httponly=True,
                             secure=self.secure_cookie, samesite="lax")
         return response

@@ -95,8 +95,9 @@ def test_voter_link_sets_cookie_and_voting_works(site, db):
     key = db.add_voter("Alice")
     assert site.get("/vote/wrong-key").status_code == 404
     r = site.get(f"/vote/{key}")
-    assert r.status_code == 303 and r.headers["location"] == "/"
+    assert r.status_code == 200 and "Vous votez en tant que Alice" in r.text
     assert "httponly" in r.headers["set-cookie"].lower() and "samesite=lax" in r.headers["set-cookie"].lower()
+    assert r.headers["cache-control"] == "no-store"
     page = site.get("/").text
     assert "Vous votez en tant que Alice" in page and 'value="like"' in page
     r = site.post("/vote", data={"recipe": "1", "vote": "like", "back": "/?week=2027-01-04"})
@@ -140,3 +141,19 @@ def test_page_lets_browsers_send_their_origin(site, db):
     assert site.get("/").headers["referrer-policy"] == "same-origin"
     site.get(f"/vote/{db.add_voter('Alice')}")
     assert site.post("/vote", data={"recipe": "1", "vote": "like"}, headers={"origin": "null"}).status_code == 403
+
+
+def test_personal_link_is_bookmarkable_and_keeps_the_key(site, db):
+    key = db.add_voter("Alice")
+    page = site.get(f"/vote/{key}?week=2027-01-04").text
+    assert f'href="/vote/{key}?week=2027-01-11"' in page  # week navigation keeps the personal link
+    assert 'href="/recipe/1"' in page  # recipe links are absolute, not relative to /vote/
+    assert f'name="back" value="/vote/{key}?week=2027-01-04"' in page
+    assert f'<a href="/vote/{key}">Mon lien de vote</a>' in page
+
+
+def test_my_link_only_for_the_voter(site, db):
+    assert "Mon lien de vote" not in site.get("/").text
+    key = db.add_voter("Alice")
+    site.get(f"/vote/{key}")
+    assert f'<a href="/vote/{key}">Mon lien de vote</a>' in site.get("/").text  # through the cookie

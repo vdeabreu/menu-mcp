@@ -78,7 +78,8 @@ Give each member of the household a personal link to vote on the page:
 docker exec menu-mcp python -m menu_mcp.voters add Alice   # prints the link once
 ```
 
-Send it privately; opening it once on a phone is enough (a cookie keeps it).
+Send it privately. The link itself is the page to bookmark; once opened, a
+cookie also lets the plain page recognise them in that browser.
 Running `add` again for the same name replaces a lost or leaked link.
 
 ## Backups
