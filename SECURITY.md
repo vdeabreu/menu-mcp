@@ -15,7 +15,9 @@ commit. You should get a first answer within a week.
 ## In scope
 
 - Changing the plan, recipes or preferences without a valid OAuth token.
-- Script injection or any write through the public page or JSON API.
+- Script injection, or any write through the public page or JSON API other than
+  a vote from a member's personal link (voting without a valid link, cross-site
+  vote forgery, open redirects).
 - Bypassing the OAuth login, the lockout or the token checks of the remote server.
 - Leaking OAuth tokens.
 

@@ -1,21 +1,31 @@
-"""Public, read-only web page of the meal plan, and a small JSON API for widgets."""
+"""Public, read-only web page of the meal plan, a small JSON API for widgets, and recipe votes.
+
+Everyone sees the same read-only page. A household member who opened their personal link
+(/vote/<key>, see voters.py) gets a cookie, and like / dislike buttons under each recipe.
+"""
 
 import html
 import os
 from datetime import date, timedelta
+from urllib.parse import urlsplit
 
 from starlette.requests import Request
-from starlette.responses import HTMLResponse, JSONResponse, Response
+from starlette.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 
 from .db import DAYS, MenuDB, now, week_start
 
 HEADERS = {
     "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; img-src data:; "
-    "frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
+    "frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
     "X-Content-Type-Options": "nosniff",
     "Referrer-Policy": "no-referrer",
-    "Cache-Control": "no-cache",
+    # Voters see their buttons: the page depends on the cookie, keep it out of shared caches.
+    "Cache-Control": "private, no-cache",
+    "Vary": "Cookie",
 }
+COOKIE = "menu_voter"
+COOKIE_MAX_AGE = 2 * 365 * 24 * 3600
+VOTE_ICONS = {1: "👍", -1: "👎"}
 
 STRINGS = {
     "en": {
@@ -29,6 +39,8 @@ STRINGS = {
                    "October", "November", "December"],
         "not_found": "Recipe not found",
         "draft_banner": "Proposal awaiting approval: these meals may still change.",
+        "like": "I like it", "dislike": "I don't like it", "voting_as": "Voting as {n}",
+        "bad_link": "This voting link isn't valid (any more).",
     },
     "fr": {
         "title": "Menus", "week": "Semaine du {d}", "prev": "← Précédente", "next": "Suivante →",
@@ -42,6 +54,8 @@ STRINGS = {
                    "octobre", "novembre", "décembre"],
         "not_found": "Recette introuvable",
         "draft_banner": "Proposition en attente de validation : ces repas peuvent encore changer.",
+        "like": "J'aime", "dislike": "Je n'aime pas", "voting_as": "Vous votez en tant que {n}",
+        "bad_link": "Ce lien de vote n'est pas (ou plus) valide.",
     },
 }
 
@@ -73,6 +87,11 @@ font-weight:400}.meal.next .dish{color:var(--accent)}
 .recipe ul{padding-left:20px}.recipe ol{padding-left:22px}.recipe li{margin:3px 0}
 .draft{border:1px dashed var(--accent);color:var(--accent);background:var(--soft);border-radius:12px;
 padding:10px 14px;margin-bottom:14px;font-size:.92rem}
+.vote{display:flex;align-items:center;gap:6px;margin-top:6px;flex-wrap:wrap}
+.vote button{font:inherit;font-size:.95rem;line-height:1;padding:5px 9px;border-radius:99px;cursor:pointer;
+border:1px solid var(--line);background:var(--card);color:var(--ink)}
+.vote button.on{border-color:var(--accent);background:var(--soft)}
+.vote .others{font-size:.78rem;color:var(--muted)}.voter{font-size:.8rem;color:var(--muted);margin-bottom:10px}
 .muted{color:var(--muted)}.tags span{display:inline-block;font-size:.75rem;background:var(--soft);
 color:var(--accent);border-radius:99px;padding:1px 8px;margin:0 4px 4px 0}
 """
@@ -104,6 +123,14 @@ def _dish(meal: dict) -> str:
     return meal.get("recipe") or meal.get("title") or ""
 
 
+def _safe_back(value) -> str:
+    """Where to go after a vote: a path on this site only (never another host)."""
+    value = str(value or "")
+    if value.startswith("/") and not value.startswith("//") and "\\" not in value and len(value) <= 200:
+        return value
+    return "/"
+
+
 def _parse_day(value: str | None) -> date | None:
     """A date from a query parameter; None if missing, invalid or out of a sensible range."""
     try:
@@ -114,8 +141,32 @@ def _parse_day(value: str | None) -> date | None:
 
 
 class Web:
-    def __init__(self, db: MenuDB):
+    def __init__(self, db: MenuDB, public_url: str = ""):
         self.db = db
+        self.public_host = urlsplit(public_url).netloc
+        self.secure_cookie = public_url.startswith("https://")
+
+    def _voter(self, request: Request) -> str | None:
+        return self.db.voter_for_key(request.cookies.get(COOKIE))
+
+    def _vote_form(self, recipe_id: int, voter: str, back: str, s: dict) -> str:
+        votes = self.db.votes(recipe_id)
+        mine = votes.get(voter)
+        buttons = []
+        for value, label, sign in (("like", s["like"], 1), ("dislike", s["dislike"], -1)):
+            on = mine == sign  # pressing an active button clears the vote
+            cls = ' class="on"' if on else ""
+            buttons.append(
+                f'<button name="vote" value="{"clear" if on else value}" title="{_e(label)}"{cls}>'
+                f"{VOTE_ICONS[sign]}</button>"
+            )
+        others = " · ".join(f"{_e(name)} {VOTE_ICONS[v]}" for name, v in votes.items() if name != voter)
+        others_html = f'<span class="others">{others}</span>' if others else ""
+        return (
+            f'<form class="vote" method="post" action="/vote"><input type="hidden" name="recipe" '
+            f'value="{recipe_id}"><input type="hidden" name="back" value="{_e(back)}">{"".join(buttons)}'
+            f"{others_html}</form>"
+        )
 
     def _meal_json(self, meal: dict | None) -> dict | None:
         if not meal:
@@ -132,6 +183,8 @@ class Web:
         plan = self.db.plan(start, 7)
         status = plan["weeks"].get(start.isoformat())
         upcoming = self.db.next_meal(now())
+        voter = self._voter(request)
+        back = f"/?week={start}" if request.query_params.get("week") else "/"
 
         parts = ['<div class="top"><h1>', _e(s["week"].format(d=_long_date(start, s)))]
         if status:
@@ -141,6 +194,8 @@ class Web:
             f'</h1><nav class="nav"><a href="?week={prev}">{s["prev"]}</a>'
             f'<a href="./">{s["this_week"]}</a><a href="?week={nxt}">{s["next"]}</a></nav></div>'
         )
+        if voter:
+            parts.append(f'<div class="voter">{_e(s["voting_as"].format(n=voter))}</div>')
         if status == "draft":
             parts.append(f'<div class="draft">{_e(s["draft_banner"])}</div>')
         if upcoming and start <= date.fromisoformat(upcoming["date"]) < start + timedelta(days=7):
@@ -175,9 +230,10 @@ class Web:
                     ([s["covers"].format(n=meal["covers"])] if meal["covers"] else [])
                     + ([_e(meal["notes"])] if meal["notes"] else [])
                 )
+                vote = self._vote_form(meal["recipe_id"], voter, back, s) if voter and meal["recipe_id"] else ""
                 parts.append(
                     f'<div class="meal{" next" if is_next else ""}"><small>{s[slot]}</small>'
-                    f'<div class="dish">{dish}</div><div class="meta">{meta}</div></div>'
+                    f'<div class="dish">{dish}</div><div class="meta">{meta}</div>{vote}</div>'
                 )
             parts.append("</section>")
         parts.append("</div>")
@@ -202,6 +258,9 @@ class Web:
             f'<p class="nav"><a href="../">{s["back"]}</a></p><article class="recipe">',
             f'<h1>{_e(recipe["name"])}</h1><p class="muted">{" · ".join(meta)}</p>',
         ]
+        voter = self._voter(request)
+        if voter:
+            body.append(self._vote_form(recipe["id"], voter, f"/recipe/{recipe['id']}", s))
         if recipe["tags"]:
             body.append('<p class="tags">' + "".join(f"<span>{_e(t)}</span>" for t in recipe["tags"]) + "</p>")
         body.append(f'<h2>{s["ingredients"]}</h2><ul>{"".join(items)}</ul>')
@@ -232,8 +291,38 @@ class Web:
         return JSONResponse({"start": start.isoformat(), "status": self.db.week_status(start), "meals": meals},
                             headers={"Cache-Control": "no-cache"})
 
+    async def vote_link(self, request: Request) -> Response:
+        """Personal link: remember the voter in a cookie, then show the plan (the key leaves the URL)."""
+        key = request.path_params["key"]
+        if not self.db.voter_for_key(key):
+            s = _lang()
+            return _page(s["title"], f'<p><a href="/">{s["back"]}</a></p><h1>{_e(s["bad_link"])}</h1>', 404)
+        response = RedirectResponse("/", status_code=303, headers={"Cache-Control": "no-store",
+                                                                   "Referrer-Policy": "no-referrer"})
+        response.set_cookie(COOKIE, key, max_age=COOKIE_MAX_AGE, path="/", httponly=True,
+                            secure=self.secure_cookie, samesite="lax")
+        return response
+
+    async def vote(self, request: Request) -> Response:
+        voter = self._voter(request)
+        if not voter:
+            return Response("Forbidden", status_code=403)
+        # SameSite=Lax already keeps the cookie off cross-site POSTs; also refuse a foreign Origin.
+        # Behind a reverse proxy the Host header is the backend's, so compare with the public URL too.
+        origin = request.headers.get("origin")
+        if origin and urlsplit(origin).netloc not in {self.public_host, request.headers.get("host")}:
+            return Response("Forbidden", status_code=403)
+        form = await request.form()
+        try:
+            self.db.vote(int(str(form.get("recipe", ""))), voter, str(form.get("vote", "")))
+        except (ValueError, OverflowError):
+            return Response("Bad request", status_code=400)
+        return RedirectResponse(_safe_back(form.get("back")), status_code=303)
+
     def mount(self, mcp) -> None:
         """Add the public routes to an MCPServer (no OAuth on these)."""
+        mcp.custom_route("/vote/{key}", methods=["GET"])(self.vote_link)
+        mcp.custom_route("/vote", methods=["POST"])(self.vote)
         mcp.custom_route("/", methods=["GET"])(self.week_page)
         mcp.custom_route("/recipe/{id:int}", methods=["GET"])(self.recipe_page)
         mcp.custom_route("/api/next", methods=["GET"])(self.api_next)

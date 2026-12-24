@@ -28,6 +28,10 @@ items ready to be added there.
    ingredients, scaled to each meal's covers and merged, and Claude adds them to
    your shopping list right away, then marks the week **shopped**.
 4. The web page shows the week and the next meal; `/api/next` feeds a widget.
+5. Each member of the household rates recipes with 👍 / 👎, on the page through
+   their personal link or by telling Claude. One 👎 is enough: the recipe is set
+   aside and can't be planned again until that vote is cleared. Liked recipes are
+   favoured; new ones stay "untested" until someone rates them.
 
 The recipe book starts empty and grows as you plan: Claude saves the recipes you
 agree on.
@@ -39,6 +43,7 @@ agree on.
 | `get_preferences` / `set_preferences` | Meals to plan per weekday, default covers, meal times, notes |
 | `list_recipes` | Recipes with tags, last time served and how often |
 | `get_recipe` / `save_recipe` / `delete_recipe` | The recipe book (quantities for `servings`) |
+| `vote_recipe` | A member likes or dislikes a recipe, or clears their vote |
 | `get_plan` | Planned meals per day, meals still to plan, week status |
 | `set_meals` / `clear_meals` | Plan meals: a recipe or a free title ("Leftovers"), covers, notes |
 | `set_week_status` | `draft` → `validated` (returns the shopping list) → `shopped` |
@@ -59,6 +64,21 @@ Public and read-only (no OAuth): don't put anything private in recipes or notes.
 | `/api/week?start=YYYY-MM-DD` | A week's meals and status |
 
 A meal stays "next" until two hours after its time (`meal_times` preference).
+
+### Votes on the page
+
+The page stays the same for everyone. Each member of the household gets a
+personal link that turns on 👍 / 👎 buttons for them, on that browser:
+
+```bash
+docker exec menu-mcp python -m menu_mcp.voters add Alice   # prints Alice's link, once
+docker exec menu-mcp python -m menu_mcp.voters list
+docker exec menu-mcp python -m menu_mcp.voters remove Alice  # removes Alice and her votes
+```
+
+Opening the link stores the key in a cookie (`HttpOnly`, `Secure`,
+`SameSite=Lax`) and redirects to the page. `add` on an existing name issues a new
+link and the old one stops working. Keys are stored hashed.
 
 Home Assistant example (REST sensor):
 
@@ -120,7 +140,7 @@ Several people can connect their own claude.ai account with the same password:
 they all work on the same plan.
 
 See **[docs/deploy.md](https://github.com/vdeabreu/menu-mcp/blob/main/docs/deploy.md)**
-for the full guide (Docker, reverse proxy, claude.ai, backups).
+for the full guide (Docker, reverse proxy, claude.ai, voters, backups).
 
 ## Security
 
@@ -128,8 +148,11 @@ for the full guide (Docker, reverse proxy, claude.ai, backups).
   preferences; connected clients can change them. The page shows the plan, the
   recipes and the meal notes to anyone who has the URL (`noindex`, but not
   secret).
-- **The public side is read-only.** No write route, no script on the page (strict
-  Content-Security-Policy), every value escaped.
+- **The public side is read-only for visitors.** The only write is a vote, and it
+  needs a member's personal link (a 192-bit key, stored hashed, kept in an
+  `HttpOnly` `SameSite=Lax` cookie; a foreign `Origin` is refused). No script on
+  the page (strict Content-Security-Policy), every value escaped, and a vote can
+  only redirect to a page of the site.
 - **Inputs are bounded.** Names, notes and recipe texts are length-limited and
   free of control characters; `delete_recipe` and `clear_meals` carry the MCP
   `destructiveHint`, so clients can ask before running them.
@@ -166,8 +189,9 @@ ruff check .
 ```
 
 Tests use a temporary database: tools (preferences, recipes, all-or-nothing
-plans, scaled and merged shopping list, week statuses), the public page (escaping,
-headers, edge-case parameters), the OAuth flow and the startup checks.
+plans, scaled and merged shopping list, week statuses, votes), the public page
+(escaping, headers, edge-case parameters, voter links, vote CSRF and redirect
+checks), the OAuth flow and the startup checks.
 
 ## License
 

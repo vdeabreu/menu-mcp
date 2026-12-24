@@ -77,7 +77,7 @@ if not os.environ.get("MCP_PASSWORD"):
 store = Store(db_path())
 provider = PasswordOAuthProvider(store, os.environ["MCP_PASSWORD"], PUBLIC_URL, ALLOWED_REDIRECT_URIS)
 db = MenuDB(store.db)
-web = Web(db)
+web = Web(db, PUBLIC_URL)
 
 mcp = MCPServer(
     name="menu",

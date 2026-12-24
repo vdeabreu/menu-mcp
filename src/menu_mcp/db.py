@@ -1,8 +1,10 @@
 """Recipes, meal plan and preferences, in the same SQLite file as the OAuth store."""
 
+import hashlib
 import json
 import math
 import os
+import secrets
 import sqlite3
 import time
 import unicodedata
@@ -60,7 +62,32 @@ CREATE TABLE IF NOT EXISTS weeks (
     status TEXT NOT NULL,
     updated_at REAL NOT NULL
 );
+CREATE TABLE IF NOT EXISTS voters (
+    name TEXT PRIMARY KEY COLLATE NOCASE,
+    key_hash TEXT NOT NULL UNIQUE,
+    created_at REAL NOT NULL
+);
+CREATE TABLE IF NOT EXISTS votes (
+    recipe_id INTEGER NOT NULL REFERENCES recipes(id) ON DELETE CASCADE,
+    voter TEXT NOT NULL REFERENCES voters(name) ON DELETE CASCADE,
+    vote INTEGER NOT NULL CHECK (vote IN (-1, 1)),
+    updated_at REAL NOT NULL,
+    PRIMARY KEY (recipe_id, voter)
+);
 """
+
+VOTES = {"like": 1, "dislike": -1}
+
+
+def _hash_key(key: str) -> str:
+    return hashlib.sha256(key.encode()).hexdigest()
+
+
+def rating(votes: dict[str, int]) -> str:
+    """One dislike is enough to set a recipe aside; otherwise one like makes it liked."""
+    if any(v < 0 for v in votes.values()):
+        return "disliked"
+    return "liked" if votes else "untested"
 
 
 def normalize(name: str) -> str:
@@ -133,11 +160,12 @@ class MenuDB:
 
     # --- recipes -----------------------------------------------------------
 
-    @staticmethod
-    def _recipe(row: sqlite3.Row) -> dict:
+    def _recipe(self, row: sqlite3.Row) -> dict:
         recipe = dict(row)
         recipe["ingredients"] = json.loads(recipe["ingredients"])
         recipe["tags"] = json.loads(recipe["tags"])
+        recipe["votes"] = self.votes(recipe["id"])
+        recipe["rating"] = rating(recipe["votes"])
         return recipe
 
     def find_recipe(self, ref: int | str) -> dict:
@@ -168,6 +196,8 @@ class MenuDB:
         for row in rows:
             recipe = dict(row)
             recipe["tags"] = json.loads(recipe["tags"])
+            recipe["votes"] = self.votes(recipe["id"])
+            recipe["rating"] = rating(recipe["votes"])
             if q and q not in normalize(recipe["name"]) and not any(q in normalize(x) for x in recipe["tags"]):
                 continue
             if t and t not in {normalize(x) for x in recipe["tags"]}:
@@ -247,7 +277,16 @@ class MenuDB:
                  notes: str) -> dict:
         if slot not in SLOTS:
             raise ValueError(f"slot must be one of {', '.join(SLOTS)}")
-        recipe_id = self.find_recipe(recipe)["id"] if recipe not in (None, "") else None
+        recipe_id = None
+        if recipe not in (None, ""):
+            found = self.find_recipe(recipe)
+            if found["rating"] == "disliked":
+                against = ", ".join(name for name, v in found["votes"].items() if v < 0)
+                raise ValueError(
+                    f"{found['name']!r} was disliked by {against}: it isn't planned any more. Choose another "
+                    "recipe, or clear that vote first if they changed their mind."
+                )
+            recipe_id = found["id"]
         if recipe_id is None and not title.strip():
             raise ValueError(f"{day} {slot}: give a recipe or a title (e.g. \"Leftovers\", \"Restaurant\").")
         covers = covers if covers is not None else self.default_covers(day, slot)
@@ -325,6 +364,58 @@ class MenuDB:
             "pantry_check": list(pantry.values()),
             "meals_without_recipe": no_recipe,
         }
+
+    # --- voters and votes ---------------------------------------------------
+
+    def add_voter(self, name: str) -> str:
+        """Create a voter (or give an existing one a new key) and return the secret key, shown only once."""
+        name = name.strip()
+        if not name or len(name) > 40 or any(ord(c) < 32 for c in name):
+            raise ValueError("a voter name is 1 to 40 printable characters")
+        key = secrets.token_urlsafe(24)
+        self.db.execute(
+            "INSERT INTO voters VALUES (?, ?, ?) ON CONFLICT(name) DO UPDATE SET key_hash = excluded.key_hash",
+            (name, _hash_key(key), time.time()),
+        )
+        self.db.commit()
+        return key
+
+    def remove_voter(self, name: str) -> bool:
+        cur = self.db.execute("DELETE FROM voters WHERE name = ?", (name.strip(),))
+        self.db.commit()
+        return cur.rowcount > 0
+
+    def voters(self) -> list[str]:
+        return [r[0] for r in self.db.execute("SELECT name FROM voters ORDER BY created_at")]
+
+    def voter_for_key(self, key: str | None) -> str | None:
+        if not key or len(key) > 100:
+            return None
+        row = self.db.execute("SELECT name FROM voters WHERE key_hash = ?", (_hash_key(key),)).fetchone()
+        return row[0] if row else None
+
+    def votes(self, recipe_id: int) -> dict[str, int]:
+        rows = self.db.execute("SELECT voter, vote FROM votes WHERE recipe_id = ? ORDER BY voter", (recipe_id,))
+        return {voter: vote for voter, vote in rows}
+
+    def vote(self, recipe: int | str, voter: str, vote: str) -> dict:
+        """vote: like, dislike, or clear (removes this voter's vote)."""
+        found = self.find_recipe(recipe)
+        row = self.db.execute("SELECT name FROM voters WHERE name = ?", (voter.strip(),)).fetchone()
+        if not row:
+            known = ", ".join(self.voters()) or "none yet"
+            raise ValueError(f"Unknown voter {voter!r}. Voters: {known}.")
+        if vote == "clear":
+            self.db.execute("DELETE FROM votes WHERE recipe_id = ? AND voter = ?", (found["id"], row[0]))
+        elif vote in VOTES:
+            self.db.execute(
+                "REPLACE INTO votes VALUES (?, ?, ?, ?)", (found["id"], row[0], VOTES[vote], time.time())
+            )
+        else:
+            raise ValueError("vote must be like, dislike or clear")
+        self.db.commit()
+        votes = self.votes(found["id"])
+        return {"recipe": found["name"], "votes": votes, "rating": rating(votes)}
 
     # --- display -----------------------------------------------------------
 

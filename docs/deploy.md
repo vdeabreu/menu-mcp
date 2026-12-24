@@ -70,19 +70,29 @@ authorization goes to **claude.ai**. Type `MCP_PASSWORD`.
 Only type the password on a page you opened by clicking *Connect* yourself: an
 authorization link someone sends you would connect *their* account.
 
-## Backups
+## Voters
 
-Recipes, plans and preferences live in `data/menu-mcp.sqlite`, with the OAuth
-tokens. Back it up with SQLite's online backup (safe while the server runs), for
-example daily from cron:
+Give each member of the household a personal link to vote on the page:
 
 ```bash
-docker exec menu-mcp python -c "import sqlite3; s = sqlite3.connect('/data/menu-mcp.sqlite'); \
-d = sqlite3.connect('/data/backup.sqlite'); s.backup(d); d.close()"
-cp data/backup.sqlite ~/backups/menu-mcp-$(date +%F).sqlite
+docker exec menu-mcp python -m menu_mcp.voters add Alice   # prints the link once
 ```
 
-The backup holds OAuth tokens: keep it private.
+Send it privately; opening it once on a phone is enough (a cookie keeps it).
+Running `add` again for the same name replaces a lost or leaked link.
+
+## Backups
+
+Recipes, plans, votes and preferences live in `data/menu-mcp.sqlite`, with the
+OAuth tokens. [`deploy/backup.sh`](../deploy/backup.sh) copies it with SQLite's
+online backup (safe while the server runs) and keeps 30 days. From cron:
+
+```bash
+crontab -e   # 17 3 * * * cd /path/to/menu-mcp && sh deploy/backup.sh ~/backups/menu-mcp 30
+```
+
+The backups hold OAuth tokens: they're created owner-only, keep them that way.
+To restore, stop the container and copy a backup over `data/menu-mcp.sqlite`.
 
 ## Hardening checklist
 

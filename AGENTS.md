@@ -11,8 +11,10 @@ when changing it.
   as the OAuth store; preferences are a `kv` row (`kind = 'prefs'`).
 - `src/menu_mcp/tools.py`: every tool and prompt, plus `INSTRUCTIONS`.
   `register()` is the only place tools are defined.
-- `src/menu_mcp/web.py`: the public read-only page and JSON API, mounted as custom
-  routes of the MCP server (no OAuth on them).
+- `src/menu_mcp/web.py`: the public page, the JSON API and the vote routes,
+  mounted as custom routes of the MCP server (no OAuth on them).
+- `src/menu_mcp/voters.py`: CLI to add / list / remove voters (personal links).
+- `deploy/backup.sh`: daily database backup for cron.
 - `src/menu_mcp/server.py`: remote HTTP server (OAuth, audit log, web routes).
   `src/menu_mcp/__main__.py`: local stdio server.
 - `src/menu_mcp/auth.py`, `store.py`: copied from bring-mcp (itself from
@@ -44,9 +46,14 @@ configuration table, `.env.example` and `server.json`.
 
 - **Bounded inputs.** Names, lines and texts go through the `Name` / `Line` /
   `Text` types in `tools.py` (length limits, no control characters).
-- **The web side is read-only and public.** No write route, no script on the
-  page (strict CSP), everything escaped with `html.escape`. Recipe names, notes
-  and source URLs are user content.
+- **The web side is public and read-only for visitors.** The one write route is
+  `POST /vote`, and it needs a voter cookie set by a personal link (`voters.py`,
+  keys stored hashed). Keep its checks: `SameSite=Lax` `HttpOnly` cookie, foreign
+  `Origin` refused, `_safe_back()` for the redirect. No script on the page
+  (strict CSP), everything escaped with `html.escape`. Recipe names, notes,
+  voter names and source URLs are user content.
+- **One dislike sets a recipe aside** (`db.rating`): `set_meal` refuses a disliked
+  recipe, and the instructions tell the model not to propose it.
 - **`set_meals` is all or nothing.** The tool wrapper rolls back on error; only
   commit after the whole batch succeeded.
 - **The server never talks to the shopping-list app.** `shopping_list` returns
